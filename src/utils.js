@@ -74,6 +74,24 @@ export const playSuccessSound = () => {
     }
 };
 
+export const escapeHtml = (str) => String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+export const formatHistoryTime = (isoString) => {
+    const date = new Date(isoString);
+    return date.toLocaleString('zh-TW', {
+        hour12: false,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+    });
+};
+
 export const playErrorSound = () => {
     try {
         initAudio();
