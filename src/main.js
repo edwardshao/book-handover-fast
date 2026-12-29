@@ -1,9 +1,10 @@
-import { initDB, getAllBooks, saveBooks, updateBookHandedOver, clearAllBooks } from './db.js';
+import { initDB, getAllBooks, saveBooks, updateBookHandedOver, clearAllBooks, addHandoverHistory, getHandoverHistory, clearHandoverHistory } from './db.js';
 import { searchISBNByTitle } from './api.js';
 import { parseCSV, downloadJSON, playSuccessSound, playErrorSound } from './utils.js';
 
 let currentView = 'convert';
 let booksData = [];
+let handoverHistory = [];
 
 // Initialize app
 document.addEventListener('DOMContentLoaded', async () => {
@@ -27,9 +28,10 @@ const setupNavigation = () => {
     });
 };
 
-// Load books from IndexedDB
+// Load books and history from IndexedDB
 const loadBooksData = async () => {
     booksData = await getAllBooks();
+    handoverHistory = await getHandoverHistory();
     updateProgress();
 };
 
@@ -344,6 +346,7 @@ const setupUploadHandlers = () => {
         clearBtn.addEventListener('click', async () => {
             if (confirm('確定要清空所有書籍資料嗎？此操作無法復原！')) {
                 await clearAllBooks();
+                await clearHandoverHistory();
                 await loadBooksData();
                 renderView('upload');
             }
@@ -528,6 +531,16 @@ const renderHandoverView = () => {
             <div id="match-result" style="margin-top: 1rem; min-height: 60px;"></div>
           </div>
         </div>
+
+        <div class="view-card history-card">
+          <div class="history-card-header">
+            <h3>🕘 點交歷史</h3>
+            <span id="history-count" class="history-count">(${handoverHistory.length} 筆)</span>
+          </div>
+          <div id="handover-history-list" class="history-list">
+            ${renderHandoverHistoryList(handoverHistory)}
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -564,6 +577,11 @@ const setupHandoverHandlers = () => {
 
         if (pendingStats) pendingStats.textContent = `(${pending.length} 款 / 共 ${pendingTotal} 本)`;
         if (completedStats) completedStats.textContent = `(${completed.length} 款 / 共 ${completedTotal} 本)`;
+
+        const historyList = document.getElementById('handover-history-list');
+        const historyCount = document.getElementById('history-count');
+        if (historyList) historyList.innerHTML = renderHandoverHistoryList(handoverHistory);
+        if (historyCount) historyCount.textContent = `(${handoverHistory.length} 筆)`;
     };
 
     // Handler for button clicks
@@ -574,14 +592,25 @@ const setupHandoverHandlers = () => {
 
             if (book) {
                 let newHandedOver;
+                let action;
                 if (e.target.classList.contains('btn-increment')) {
                     newHandedOver = book.handedOver + 1;
+                    action = 'increment';
                 } else if (e.target.classList.contains('btn-decrement')) {
+                    if (book.handedOver <= 0) return;
                     newHandedOver = Math.max(0, book.handedOver - 1);
+                    action = 'decrement';
                 }
 
                 if (newHandedOver !== undefined) {
                     await updateBookHandedOver(book.id, newHandedOver);
+                    await addHandoverHistory({
+                        bookId: book.id,
+                        title: book.title,
+                        isbn: book.isbns && book.isbns.length > 0 ? book.isbns[0] : '',
+                        action,
+                        method: 'manual'
+                    });
                     await loadBooksData();
                     refreshBookLists();
                     updateProgress();
@@ -612,6 +641,13 @@ const setupHandoverHandlers = () => {
                 // Increment by 1
                 const newHandedOver = matchedBook.handedOver + 1;
                 await updateBookHandedOver(matchedBook.id, newHandedOver);
+                await addHandoverHistory({
+                    bookId: matchedBook.id,
+                    title: matchedBook.title,
+                    isbn,
+                    action: 'increment',
+                    method: 'isbn'
+                });
                 await loadBooksData();
 
                 // Play success sound
@@ -658,6 +694,61 @@ const setupHandoverHandlers = () => {
             }, 2000);
         }
     });
+};
+
+// Helper: Escape HTML for safe rendering
+const escapeHtml = (str) => String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+// Helper: Format history timestamp
+const formatHistoryTime = (isoString) => {
+    const date = new Date(isoString);
+    return date.toLocaleString('zh-TW', {
+        hour12: false,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+    });
+};
+
+// Helper: Render handover history list (newest first, preserving sequence order)
+const renderHandoverHistoryList = (history) => {
+    if (!history || history.length === 0) {
+        return '<p class="history-empty">尚無點交紀錄</p>';
+    }
+
+    return history
+        .map((item, idx) => ({ ...item, seq: idx + 1 }))
+        .reverse()
+        .map(item => {
+            const methodClass = item.method === 'isbn' ? 'method-isbn' : 'method-manual';
+            const methodLabel = item.method === 'isbn' ? '輸入 ISBN' : '手動點交';
+            const actionClass = item.action === 'decrement' ? 'action-dec' : 'action-inc';
+            const actionLabel = item.action === 'decrement' ? '-1' : '+1';
+            const fullTime = new Date(item.timestamp).toLocaleString('zh-TW', { hour12: false });
+            const isbnHtml = item.isbn ? `<span class="history-isbn">${escapeHtml(item.isbn)}</span>` : '';
+
+            return `
+              <div class="history-item">
+                <div class="history-item-top">
+                  <span class="history-seq">#${item.seq}</span>
+                  <span class="history-time" title="${escapeHtml(fullTime)}">${escapeHtml(formatHistoryTime(item.timestamp))}</span>
+                </div>
+                <div class="history-title">${escapeHtml(item.title)}</div>
+                <div class="history-item-bottom">
+                  <span class="history-badge ${methodClass}">${methodLabel}</span>
+                  <span class="history-badge ${actionClass}">${actionLabel}</span>
+                  ${isbnHtml}
+                </div>
+              </div>
+            `;
+        })
+        .join('');
 };
 
 // Helper: Render book table for handover view (with manual handover buttons)
