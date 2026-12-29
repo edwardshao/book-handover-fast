@@ -44,18 +44,18 @@
 
 ### 安裝依賴
 ```bash
-npm install
+bun install
 ```
 
 ### 本地開發 (Local Dev)
 ```bash
-npm run dev
+bun run dev
 ```
 
 ### 部署 (Deploy)
 部署到 GitHub Pages：
 ```bash
-npm run deploy
+bun run deploy
 ```
 
 ## ⚙️ 設定
